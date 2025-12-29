@@ -64,10 +64,8 @@ Generated on: ${DateTimeFormat.yearMonthDayTime().format(DateTime.now())}''');
         writeSection(buffer, '🚀 PRs Created', prsCreated);
 
         // --- B. PRs Reviewed ---
-        final prsReviewed = await fetchItems(
-          client,
-          'reviewed-by:$login type:pr created:$dateQuery -author:$login is:public',
-        );
+        final prsReviewed = await fetchItems(client, '''
+reviewed-by:$login type:pr created:$dateQuery -author:$login is:public''');
         writeSection(buffer, '👀 PRs Reviewed', prsReviewed);
 
         // --- C. Issues Created ---
@@ -126,10 +124,8 @@ Generated on: ${DateTimeFormat.yearMonthDayTime().format(DateTime.now())}''');
 
         // --- E. Issues Triaged (Proxy) ---
         // Exclude issues we already counted as "Closed" to keep stats clean
-        final issuesTriaged = await fetchItems(
-          client,
-          'type:issue commenter:$login -author:$login updated:$dateQuery is:public',
-        );
+        final issuesTriaged = await fetchItems(client, '''
+type:issue commenter:$login -author:$login updated:$dateQuery is:public''');
 
         final closedIds = verifiedClosed.map((i) => i.id).toSet();
         final uniqueTriage = issuesTriaged

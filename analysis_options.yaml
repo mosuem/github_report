@@ -11,12 +11,10 @@ analyzer:
 linter:
   rules:
     - always_declare_return_types
-    - avoid_catches_without_on_clauses
     - avoid_dynamic_calls
     - avoid_positional_boolean_parameters
     - avoid_unused_constructor_parameters
     - directives_ordering
-    - lines_longer_than_80_chars
     - prefer_asserts_in_initializer_lists
     - prefer_if_elements_to_conditional_expressions
     - unawaited_futures
