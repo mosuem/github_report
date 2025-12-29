@@ -8,6 +8,7 @@ environment:
 
 # Add regular dependencies here.
 dependencies:
+  collection: ^1.19.1
   github: ^9.25.0
   intl4x: ^0.17.0
   path: ^1.9.0
