@@ -36,9 +36,8 @@ void main(List<String> arguments) async {
     final buffer = StringBuffer();
     buffer.writeln('# GitHub Activity Report: @$login');
     buffer.writeln();
-    buffer.writeln(
-      'Generated on: ${DateTime.now().toIso8601String().split('T').first}',
-    );
+    buffer.writeln('''
+Generated on: ${DateTimeFormat.yearMonthDayTime().format(DateTime.now())}''');
     buffer.writeln();
 
     // 2. Iterate through years and quarters
@@ -60,35 +59,102 @@ void main(List<String> arguments) async {
         // --- A. PRs Created ---
         final prsCreated = await fetchItems(
           client,
-          'author:$login type:pr created:$dateQuery',
+          'author:$login type:pr created:$dateQuery is:public',
         );
         writeSection(buffer, '🚀 PRs Created', prsCreated);
 
         // --- B. PRs Reviewed ---
         final prsReviewed = await fetchItems(
           client,
-          'reviewed-by:$login type:pr created:$dateQuery -author:$login',
+          'reviewed-by:$login type:pr created:$dateQuery -author:$login is:public',
         );
         writeSection(buffer, '👀 PRs Reviewed', prsReviewed);
 
         // --- C. Issues Created ---
         final issuesCreated = await fetchItems(
           client,
-          'author:$login type:issue created:$dateQuery',
+          'author:$login type:issue created:$dateQuery is:public',
         );
         writeSection(buffer, '🐛 Issues Created', issuesCreated);
 
-        // --- D. Summary Stats for the Quarter ---
+        // --- D. Issues Closed (Assigned OR Manually Closed) ---
+        // 1. Fetch ALL closed issues where user was involved
+        //    (Assigned, Commented, Mentioned, Author)
+        stdout.write('\n      - Fetching potential closes (involved)... ');
+        final potentialCloses = await fetchItems(
+          client,
+          'type:issue state:closed closed:$dateQuery involves:$login is:public',
+        );
+
+        // 2. Filter: Keep if Assignee OR Manually Closed by User
+        //    This requires fetching details for non-assigned issues.
+        final verifiedClosed = <Issue>[];
+        stdout.write('Verifying closers');
+
+        for (final issue in potentialCloses) {
+          // Rule 1: If assigned to me, count it immediately.
+          final isAssigned =
+              issue.assignees?.any((a) => a.login == login) ?? false;
+          if (isAssigned) {
+            verifiedClosed.add(issue);
+            continue;
+          }
+
+          // Rule 2: If not assigned, did I click the close button?
+          // We MUST fetch the full issue detail to get the 'closed_by' field.
+          try {
+            final slug = RepositorySlug.full(
+              issue.repositoryUrl!.split('/repos/').last,
+            );
+            final fullIssue = await client.issues.get(slug, issue.number);
+
+            if (fullIssue.closedBy?.login == login) {
+              verifiedClosed.add(fullIssue);
+            }
+            stdout.write('.'); // Progress dot
+          } catch (e) {
+            print(e);
+          }
+        }
+        stdout.write(' Done.\n');
+
+        writeSection(
+          buffer,
+          '🏁 Issues Closed (Assigned or Closed By Me)',
+          verifiedClosed,
+        );
+
+        // --- E. Issues Triaged (Proxy) ---
+        // Exclude issues we already counted as "Closed" to keep stats clean
+        final issuesTriaged = await fetchItems(
+          client,
+          'type:issue commenter:$login -author:$login updated:$dateQuery is:public',
+        );
+
+        final closedIds = verifiedClosed.map((i) => i.id).toSet();
+        final uniqueTriage = issuesTriaged
+            .where((t) => !closedIds.contains(t.id))
+            .toList();
+
+        writeSection(
+          buffer,
+          '🗣️ Issues Triaged (Commented/Involved)',
+          uniqueTriage,
+        );
+
+        // --- F. Summary Stats ---
         buffer.writeln('#### 📈 Quarter Summary');
         buffer.writeln('| Metric | Count |');
         buffer.writeln('|---|---|');
         buffer.writeln('| PRs Created | ${prsCreated.length} |');
         buffer.writeln('| PRs Reviewed | ${prsReviewed.length} |');
         buffer.writeln('| Issues Created | ${issuesCreated.length} |');
+        buffer.writeln('| Issues Closed | ${verifiedClosed.length} |');
+        buffer.writeln('| Issues Triaged | ${uniqueTriage.length} |');
         buffer.writeln();
         buffer.writeln('---');
 
-        print('Done.');
+        print('   Done with Quarter.');
 
         // Rate limit protection
         await Future<void>.delayed(const Duration(seconds: 1));
@@ -112,14 +178,9 @@ void main(List<String> arguments) async {
 // LOGIC & HELPERS
 // ---------------------------------------------------------------------------
 
-/// Fetches all items for a query and returns them as a list of Issue objects
-/// (Note: In GitHub API, PRs are returned as "Issues" in search)
 Future<List<Issue>> fetchItems(GitHub client, String query) async {
   try {
-    // We stream the results to get the full list
     return await client.search.issues(query, pages: 5).toList();
-    // pages: 5 caps it at 500 items per category to prevent infinite loops on
-    // massive users
   } catch (e, s) {
     print('Warning: Failed to fetch query "$query": $e');
     print(s);
@@ -127,11 +188,9 @@ Future<List<Issue>> fetchItems(GitHub client, String query) async {
   }
 }
 
-/// Formats a list of items into a collapsible Markdown section grouped by Repo
 void writeSection(StringBuffer buffer, String title, List<Issue> items) {
   if (items.isEmpty) return;
 
-  // Group items by Repository URL (simplest unique ID available in search results)
   final grouped = groupBy(items, (Issue i) => i.repositoryUrl);
 
   buffer.writeln('<details>');
@@ -141,7 +200,6 @@ void writeSection(StringBuffer buffer, String title, List<Issue> items) {
   buffer.writeln();
 
   for (final repoUrl in grouped.keys) {
-    // Extract readable repo name from URL (e.g., https://api.github.com/repos/dart-lang/sdk -> dart-lang/sdk)
     final repoName = repoUrl?.split('/repos/').last ?? 'Unknown Repo';
     final repoItems = grouped[repoUrl]!;
 
@@ -150,7 +208,6 @@ void writeSection(StringBuffer buffer, String title, List<Issue> items) {
       final icon = item.state == 'closed' || item.state == 'merged'
           ? '🟣'
           : '🟢';
-      // Escape brackets in title to prevent markdown breaking
       final cleanTitle = item.title.replaceAll('[', '(').replaceAll(']', ')');
       buffer.writeln(
         '    * $icon [${item.number}](${item.htmlUrl}) - $cleanTitle',
